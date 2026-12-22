@@ -1,0 +1,21 @@
+question,expected_doc,reference_answer
+What is the default timeout in HTTPX?,timeouts.md,5 seconds of network inactivity
+How do you disable timeouts completely in HTTPX?,timeouts.md,Pass timeout=None to the request or client
+What are the four fine-grained timeout parameters in HTTPX?,timeouts.md,"connect, read, write, and pool"
+How do you enable debug logging in HTTPX?,logging.md,Set HTTPX_LOG_LEVEL=debug or configure the httpx logger
+Which async libraries does HTTPX support?,async.md,asyncio and trio
+How do you instantiate an asynchronous client in HTTPX?,async.md,Use async with httpx.AsyncClient() as client
+How do you send Basic authentication credentials in HTTPX?,authentication.md,"Pass auth=('username', 'password') to the request or client"
+How do you create a custom authentication flow in HTTPX?,authentication.md,Subclass httpx.Auth and implement the auth_flow generator method
+How do you configure an HTTP proxy in HTTPX?,proxies.md,Pass proxy='http://localhost:8030' to Client or AsyncClient
+How does HTTPX handle SSL certificate verification by default?,ssl.md,HTTPX verifies SSL certificates by default using certifi
+How do you disable SSL verification in HTTPX?,ssl.md,Pass verify=False to Client or AsyncClient
+What is the default maximum number of connections in HTTPX connection pools?,resource-limits.md,100 max connections and 20 max keepalive connections
+How do you register request or response event hooks on a client?,event-hooks.md,Pass event_hooks={'request': [...], 'response': [...]} to Client
+Which environment variables does HTTPX read for proxy configuration?,environment_variables.md,"HTTP_PROXY, HTTPS_PROXY, and ALL_PROXY"
+How do you inspect cookies returned in an HTTPX response?,clients.md,Access response.cookies['cookie_name']
+What base exception do all HTTPX errors inherit from?,exceptions.md,httpx.HTTPError
+How do you mount a custom transport for a specific URL prefix?,transports.md,Pass mounts={'http://': CustomTransport()} to Client
+How do you configure a PostgreSQL connection pool in HTTPX?,NONE,Not found in the provided sources
+What is the default port for Redis Sentinel in HTTPX?,NONE,Not found in the provided sources
+How do you train a PyTorch model using HTTPX?,NONE,Not found in the provided sources
