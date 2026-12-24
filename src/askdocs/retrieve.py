@@ -84,6 +84,8 @@ def search_hybrid(
     embed_fn: Callable[[list[str]], list[np.ndarray]] = embed_texts,
     embed_model: str = EMBED_MODEL,
     rrf_k: int = 60,
+    bm25_weight: float = 0.5,
+    vector_weight: float = 0.5,
 ) -> list[tuple[str, float]]:
     # Fetch slightly deeper candidate lists before fusing
     candidates = max(top_k * 2, 10)
@@ -98,9 +100,9 @@ def search_hybrid(
 
     rrf_scores: dict[str, float] = {}
     for rank, (cid, _) in enumerate(bm25_hits):
-        rrf_scores[cid] = rrf_scores.get(cid, 0.0) + 1.0 / (rrf_k + rank + 1)
+        rrf_scores[cid] = rrf_scores.get(cid, 0.0) + bm25_weight / (rrf_k + rank + 1)
     for rank, (cid, _) in enumerate(vec_hits):
-        rrf_scores[cid] = rrf_scores.get(cid, 0.0) + 1.0 / (rrf_k + rank + 1)
+        rrf_scores[cid] = rrf_scores.get(cid, 0.0) + vector_weight / (rrf_k + rank + 1)
 
     ranked = sorted(rrf_scores.items(), key=lambda x: x[1], reverse=True)
     return ranked[:top_k]
