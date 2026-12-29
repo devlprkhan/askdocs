@@ -22,7 +22,8 @@ def compute_retrieval_metrics(
 ) -> tuple[float, float]:
     """Returns (recall_at_k, reciprocal_rank) for a single answerable query."""
     for rank, (chunk_id, _) in enumerate(hits, start=1):
-        doc_name = chunk_id.split("#", 1)[0]
+        doc_part = chunk_id.split("#", 1)[0]
+        doc_name = doc_part.split(":", 1)[1] if ":" in doc_part else doc_part
         if doc_name == expected_doc:
             return 1.0, 1.0 / rank
     return 0.0, 0.0

@@ -18,18 +18,25 @@ jobs:
       - name: Retrieval Regression Gate
         run: |
           uv run python -c '
-          import csv, tempfile
+          import asyncio, csv, tempfile
           from pathlib import Path
-          from askdocs.embed import fake_embed
+          from askdocs.embed import fake_embed_async
           from askdocs.eval import compute_retrieval_metrics
-          from askdocs.ingest import ingest_folder
-          from askdocs.retrieve import search_hybrid
+          from askdocs.ingest import ingest_folder_async
+          from askdocs.retrieve import search_hybrid_async
 
-          with tempfile.TemporaryDirectory() as tmp:
-              db = Path(tmp) / "ci.db"
-              ingest_folder("docs", db_path=db, embed_fn=fake_embed)
-              rows = [r for r in csv.DictReader(Path("evals/golden.csv").open()) if r["expected_doc"] not in ("", "NONE")]
-              recall = sum(compute_retrieval_metrics(search_hybrid(r["question"], db_path=db, top_k=5, embed_fn=fake_embed), r["expected_doc"])[0] for r in rows) / len(rows)
-              print(f"CI Hybrid Recall@5: {recall:.3f}")
-              assert recall >= 0.85, f"Recall@5 dropped to {recall:.3f}"
+          async def main():
+              with tempfile.TemporaryDirectory() as tmp:
+                  db = Path(tmp) / "ci.db"
+                  await ingest_folder_async("docs", db_path=db, embed_fn=fake_embed_async)
+                  rows = [r for r in csv.DictReader(Path("evals/golden.csv").open()) if r["expected_doc"] not in ("", "NONE")]
+                  recall = 0.0
+                  for r in rows:
+                      hits = await search_hybrid_async(r["question"], db_path=db, top_k=5, embed_fn=fake_embed_async)
+                      recall += compute_retrieval_metrics(hits, r["expected_doc"])[0]
+                  recall /= len(rows)
+                  print(f"CI Hybrid Recall@5: {recall:.3f}")
+                  assert recall >= 0.85, f"Recall@5 dropped to {recall:.3f}"
+
+          asyncio.run(main())
           '
