@@ -1,10 +1,11 @@
+import asyncio
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import numpy as np
 
-from askdocs.embed import EMBED_MODEL, embed_texts
+from askdocs.embed import EMBED_MODEL, embed_texts_async
 
 
 def load_docs(folder: str | Path) -> list[tuple[str, str]]:
@@ -46,6 +47,7 @@ def init_db(conn: sqlite3.Connection) -> None:
         """
         CREATE TABLE IF NOT EXISTS chunks (
             id TEXT PRIMARY KEY,
+            owner TEXT NOT NULL DEFAULT 'default',
             doc TEXT NOT NULL,
             position INTEGER NOT NULL,
             text TEXT NOT NULL
@@ -56,6 +58,7 @@ def init_db(conn: sqlite3.Connection) -> None:
         """
         CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
             id UNINDEXED,
+            owner UNINDEXED,
             text
         )
         """
@@ -71,43 +74,51 @@ def init_db(conn: sqlite3.Connection) -> None:
     )
 
 
-def ingest_folder(
+async def ingest_folder_async(
     folder: str | Path = "docs",
     db_path: str | Path = "askdocs.db",
-    embed_fn: Callable[[list[str]], list[np.ndarray]] = embed_texts,
+    embed_fn: Callable[[list[str]], Awaitable[list[np.ndarray]]] = embed_texts_async,
     embed_model: str = EMBED_MODEL,
+    owner: str = "default",
 ) -> int:
+    docs = load_docs(folder)
+    prepared: list[tuple[str, list[str]]] = []
+    for doc, text in docs:
+        doc_chunks = chunk_text(text)
+        if doc_chunks:
+            prepared.append((doc, doc_chunks))
+
+    # Embed all documents concurrently (capped by EMBED_SEMAPHORE inside embed_texts_async)
+    all_vectors = await asyncio.gather(*(embed_fn(chunks) for _, chunks in prepared))
+
     total = 0
     with sqlite3.connect(db_path) as conn:
         init_db(conn)
-        for doc, text in load_docs(folder):
+        for (doc, doc_chunks), vectors in zip(prepared, all_vectors, strict=True):
+            # 1. Delete only this owner's old chunks for this doc
             old_ids = [
                 r[0]
                 for r in conn.execute(
-                    "SELECT id FROM chunks WHERE doc = ?", (doc,)
+                    "SELECT id FROM chunks WHERE doc = ? AND owner = ?", (doc, owner)
                 ).fetchall()
             ]
             for cid in old_ids:
                 conn.execute("DELETE FROM chunks_fts WHERE id = ?", (cid,))
                 conn.execute("DELETE FROM embeddings WHERE chunk_id = ?", (cid,))
-            conn.execute("DELETE FROM chunks WHERE doc = ?", (doc,))
+            conn.execute("DELETE FROM chunks WHERE doc = ? AND owner = ?", (doc, owner))
 
-            doc_chunks = chunk_text(text)
-            if not doc_chunks:
-                continue
-            vectors = embed_fn(doc_chunks)
-
+            # 2. Insert with owner-scoped ID so Alice and Bob can both have "notes.md"
             for position, (chunk, vec) in enumerate(
                 zip(doc_chunks, vectors, strict=True)
             ):
-                chunk_id = f"{doc}#{position}"
+                chunk_id = f"{owner}:{doc}#{position}"
                 conn.execute(
-                    "INSERT INTO chunks (id, doc, position, text) VALUES (?, ?, ?, ?)",
-                    (chunk_id, doc, position, chunk),
+                    "INSERT INTO chunks (id, owner, doc, position, text) VALUES (?, ?, ?, ?, ?)",
+                    (chunk_id, owner, doc, position, chunk),
                 )
                 conn.execute(
-                    "INSERT INTO chunks_fts (id, text) VALUES (?, ?)",
-                    (chunk_id, chunk),
+                    "INSERT INTO chunks_fts (id, owner, text) VALUES (?, ?, ?)",
+                    (chunk_id, owner, chunk),
                 )
                 conn.execute(
                     "INSERT INTO embeddings (chunk_id, model, vector) VALUES (?, ?, ?)",

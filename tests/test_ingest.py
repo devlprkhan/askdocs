@@ -1,7 +1,8 @@
+import asyncio
 import sqlite3
 
-from askdocs.embed import fake_embed
-from askdocs.ingest import chunk_text, ingest_folder
+from askdocs.embed import fake_embed_async
+from askdocs.ingest import chunk_text, ingest_folder_async
 
 
 def test_chunk_sizes_and_no_empty():
@@ -32,14 +33,16 @@ def test_ingest_folder_sqlite(tmp_path):
     doc_file.write_text("First paragraph.\n\nSecond paragraph.", encoding="utf-8")
 
     db_file = tmp_path / "test.db"
-    count = ingest_folder(folder=tmp_path, db_path=db_file, embed_fn=fake_embed)
+    count = asyncio.run(
+        ingest_folder_async(folder=tmp_path, db_path=db_file, embed_fn=fake_embed_async)
+    )
 
     assert count == 1
     with sqlite3.connect(db_file) as conn:
         rows = conn.execute("SELECT id, doc, position, text FROM chunks").fetchall()
 
     assert len(rows) == 1
-    assert rows[0][0] == "sample.md#0"
+    assert rows[0][0] == "default:sample.md#0"
     assert rows[0][1] == "sample.md"
     assert rows[0][2] == 0
     assert "First paragraph." in rows[0][3]

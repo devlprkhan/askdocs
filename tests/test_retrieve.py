@@ -1,12 +1,14 @@
+import asyncio
+
 import pytest
 
-from askdocs.embed import fake_embed
-from askdocs.ingest import ingest_folder
+from askdocs.embed import fake_embed_async
+from askdocs.ingest import ingest_folder_async
 from askdocs.retrieve import (
     escape_fts_query,
     search_bm25,
-    search_hybrid,
-    search_vector,
+    search_hybrid_async,
+    search_vector_async,
 )
 
 
@@ -28,31 +30,53 @@ def test_retrieval_modes_and_hybrid(tmp_path):
     )
 
     db_file = tmp_path / "test.db"
-    ingest_folder(folder=tmp_path, db_path=db_file, embed_fn=fake_embed)
+    asyncio.run(
+        ingest_folder_async(folder=tmp_path, db_path=db_file, embed_fn=fake_embed_async)
+    )
 
     # Punctuation-heavy query shouldn't crash BM25
     bm25_hits = search_bm25("strict timeouts?! -default", db_path=db_file, top_k=2)
-    assert bm25_hits[0][0] == "timeouts.md#0"
+    assert bm25_hits[0][0] == "default:timeouts.md#0"
 
-    vec_hits = search_vector(
-        "strict timeouts", db_path=db_file, top_k=2, embed_fn=fake_embed
+    vec_hits = asyncio.run(
+        search_vector_async(
+            "strict timeouts",
+            db_path=db_file,
+            top_k=2,
+            embed_fn=fake_embed_async,
+        )
     )
-    assert vec_hits[0][0] == "timeouts.md#0"
+    assert vec_hits[0][0] == "default:timeouts.md#0"
 
-    hybrid_hits = search_hybrid(
-        "strict timeouts", db_path=db_file, top_k=2, embed_fn=fake_embed
+    hybrid_hits = asyncio.run(
+        search_hybrid_async(
+            "strict timeouts",
+            db_path=db_file,
+            top_k=2,
+            embed_fn=fake_embed_async,
+        )
     )
-    assert hybrid_hits[0][0] == "timeouts.md#0"
+    assert hybrid_hits[0][0] == "default:timeouts.md#0"
 
 
 def test_vector_model_mismatch_raises(tmp_path):
     (tmp_path / "doc.md").write_text("Sample text for embedding.", encoding="utf-8")
     db_file = tmp_path / "test.db"
-    ingest_folder(
-        folder=tmp_path, db_path=db_file, embed_fn=fake_embed, embed_model="model-a"
+    asyncio.run(
+        ingest_folder_async(
+            folder=tmp_path,
+            db_path=db_file,
+            embed_fn=fake_embed_async,
+            embed_model="model-a",
+        )
     )
 
     with pytest.raises(RuntimeError, match="Embedding model mismatch"):
-        search_vector(
-            "Sample", db_path=db_file, embed_fn=fake_embed, embed_model="model-b"
+        asyncio.run(
+            search_vector_async(
+                "Sample",
+                db_path=db_file,
+                embed_fn=fake_embed_async,
+                embed_model="model-b",
+            )
         )

@@ -1,11 +1,11 @@
 import re
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import numpy as np
 
-from askdocs.embed import EMBED_MODEL, embed_texts
+from askdocs.embed import EMBED_MODEL, embed_texts_async
 
 
 def escape_fts_query(query: str) -> str:
@@ -16,7 +16,10 @@ def escape_fts_query(query: str) -> str:
 
 
 def search_bm25(
-    query: str, db_path: str | Path = "askdocs.db", top_k: int = 5
+    query: str,
+    db_path: str | Path = "askdocs.db",
+    top_k: int = 5,
+    owner: str = "default",
 ) -> list[tuple[str, float]]:
     safe_query = escape_fts_query(query)
     if not safe_query:
@@ -27,24 +30,34 @@ def search_bm25(
             """
             SELECT id, -bm25(chunks_fts) AS score
             FROM chunks_fts
-            WHERE chunks_fts MATCH ?
+            WHERE chunks_fts MATCH ? AND owner = ?
             ORDER BY bm25(chunks_fts) ASC
             LIMIT ?
             """,
-            (safe_query, top_k),
+            (safe_query, owner, top_k),
         ).fetchall()
     return [(row[0], float(row[1])) for row in rows]
 
 
-def search_vector(
+async def search_vector_async(
     query: str,
     db_path: str | Path = "askdocs.db",
     top_k: int = 5,
-    embed_fn: Callable[[list[str]], list[np.ndarray]] = embed_texts,
+    embed_fn: Callable[[list[str]], Awaitable[list[np.ndarray]]] = embed_texts_async,
     embed_model: str = EMBED_MODEL,
+    owner: str = "default",
 ) -> list[tuple[str, float]]:
     with sqlite3.connect(db_path) as conn:
-        rows = conn.execute("SELECT chunk_id, model, vector FROM embeddings").fetchall()
+        rows = conn.execute(
+            """
+            SELECT e.chunk_id, e.model, e.vector
+            FROM embeddings e
+            JOIN chunks c ON e.chunk_id = c.id
+            WHERE c.owner = ?
+            """,
+            (owner,),
+        ).fetchall()
+
     if not rows:
         return []
 
@@ -54,7 +67,7 @@ def search_vector(
             f"Embedding model mismatch: DB has {stored_models}, query used '{embed_model}'. Re-ingest required."
         )
 
-    q_vec = embed_fn([query])[0].astype(np.float32)
+    q_vec = (await embed_fn([query]))[0].astype(np.float32)
     q_norm = np.linalg.norm(q_vec)
     if q_norm == 0:
         return []
@@ -77,25 +90,27 @@ def search_vector(
     return [(chunk_ids[i], float(scores[i])) for i in top_indices]
 
 
-def search_hybrid(
+async def search_hybrid_async(
     query: str,
     db_path: str | Path = "askdocs.db",
     top_k: int = 5,
-    embed_fn: Callable[[list[str]], list[np.ndarray]] = embed_texts,
+    embed_fn: Callable[[list[str]], Awaitable[list[np.ndarray]]] = embed_texts_async,
     embed_model: str = EMBED_MODEL,
     rrf_k: int = 60,
     bm25_weight: float = 0.5,
     vector_weight: float = 0.5,
+    owner: str = "default",
 ) -> list[tuple[str, float]]:
     # Fetch slightly deeper candidate lists before fusing
     candidates = max(top_k * 2, 10)
-    bm25_hits = search_bm25(query, db_path=db_path, top_k=candidates)
-    vec_hits = search_vector(
+    bm25_hits = search_bm25(query, db_path=db_path, top_k=candidates, owner=owner)
+    vec_hits = await search_vector_async(
         query,
         db_path=db_path,
         top_k=candidates,
         embed_fn=embed_fn,
         embed_model=embed_model,
+        owner=owner,
     )
 
     rrf_scores: dict[str, float] = {}

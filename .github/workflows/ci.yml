@@ -15,3 +15,21 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run pytest -m "not integration"
+      - name: Retrieval Regression Gate
+        run: |
+          uv run python -c '
+          import csv, tempfile
+          from pathlib import Path
+          from askdocs.embed import fake_embed
+          from askdocs.eval import compute_retrieval_metrics
+          from askdocs.ingest import ingest_folder
+          from askdocs.retrieve import search_hybrid
+
+          with tempfile.TemporaryDirectory() as tmp:
+              db = Path(tmp) / "ci.db"
+              ingest_folder("docs", db_path=db, embed_fn=fake_embed)
+              rows = [r for r in csv.DictReader(Path("evals/golden.csv").open()) if r["expected_doc"] not in ("", "NONE")]
+              recall = sum(compute_retrieval_metrics(search_hybrid(r["question"], db_path=db, top_k=5, embed_fn=fake_embed), r["expected_doc"])[0] for r in rows) / len(rows)
+              print(f"CI Hybrid Recall@5: {recall:.3f}")
+              assert recall >= 0.85, f"Recall@5 dropped to {recall:.3f}"
+          '
