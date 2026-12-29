@@ -1,13 +1,13 @@
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import numpy as np
 from pydantic import BaseModel
 
-from askdocs.embed import EMBED_MODEL, embed_texts
-from askdocs.llm import call_llm, clean_json
-from askdocs.retrieve import search_hybrid
+from askdocs.embed import EMBED_MODEL, embed_texts_async
+from askdocs.llm import call_llm_async, clean_json
+from askdocs.retrieve import search_hybrid_async
 
 SYSTEM_PROMPT = (
     "You are a strict documentation assistant. Answer the user's question ONLY using "
@@ -49,20 +49,22 @@ def fetch_chunks(
     return {row[0]: row[1] for row in rows}
 
 
-def answer_question(
+async def answer_question_async(
     question: str,
     db_path: str | Path = "askdocs.db",
     top_k: int = 5,
-    embed_fn: Callable[[list[str]], list[np.ndarray]] = embed_texts,
+    embed_fn: Callable[[list[str]], Awaitable[list[np.ndarray]]] = embed_texts_async,
     embed_model: str = EMBED_MODEL,
+    owner: str = "default",
 ) -> AskResult:
 
-    hits = search_hybrid(
+    hits = await search_hybrid_async(
         question,
         db_path=db_path,
         top_k=top_k,
         embed_fn=embed_fn,
         embed_model=embed_model,
+        owner=owner,
     )
 
     retrieved_ids = [cid for cid, _ in hits]
@@ -91,7 +93,7 @@ def answer_question(
         + f"\n\nQuestion: {question}"
     )
 
-    raw = call_llm(user_prompt=user_prompt, system_prompt=SYSTEM_PROMPT)
+    raw = await call_llm_async(user_prompt=user_prompt, system_prompt=SYSTEM_PROMPT)
     parsed = LLMGeneration.model_validate_json(clean_json(raw))
 
     # Reject any citation ID that was not in the retrieved set

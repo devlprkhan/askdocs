@@ -1,13 +1,14 @@
+import asyncio
 import csv
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import numpy as np
 
-from askdocs.embed import EMBED_MODEL, embed_texts
-from askdocs.generate import answer_question, fetch_chunks
-from askdocs.llm import call_llm
-from askdocs.retrieve import search_bm25, search_hybrid, search_vector
+from askdocs.embed import EMBED_MODEL, embed_texts_async
+from askdocs.generate import answer_question_async, fetch_chunks
+from askdocs.llm import call_llm_async
+from askdocs.retrieve import search_bm25, search_hybrid_async, search_vector_async
 
 JUDGE_SYSTEM_PROMPT = (
     "You are a strict faithfulness evaluator. Given Context and an Answer, "
@@ -21,28 +22,45 @@ def compute_retrieval_metrics(
 ) -> tuple[float, float]:
     """Returns (recall_at_k, reciprocal_rank) for a single answerable query."""
     for rank, (chunk_id, _) in enumerate(hits, start=1):
-        doc_name = chunk_id.split("#", 1)[0]
+        doc_part = chunk_id.split("#", 1)[0]
+        doc_name = doc_part.split(":", 1)[1] if ":" in doc_part else doc_part
         if doc_name == expected_doc:
             return 1.0, 1.0 / rank
     return 0.0, 0.0
 
 
-def judge_faithfulness(answer: str, context: str) -> bool:
+async def judge_faithfulness(answer: str, context: str) -> bool:
     prompt = f"Context:\n{context}\n\nAnswer:\n{answer}\n\nIs the answer supported by the context? (yes/no):"
-    verdict = call_llm(user_prompt=prompt, system_prompt=JUDGE_SYSTEM_PROMPT)
+    verdict = await call_llm_async(
+        user_prompt=prompt, system_prompt=JUDGE_SYSTEM_PROMPT
+    )
     return verdict.strip().lower().startswith("yes")
 
 
-def run_eval(
+def _read_golden_rows(golden_path: str | Path) -> list[dict[str, str]]:
+    with Path(golden_path).open(encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def _write_results(
+    results_path: str | Path, detailed_rows: list[dict[str, object]]
+) -> None:
+    Path(results_path).parent.mkdir(parents=True, exist_ok=True)
+    with Path(results_path).open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(detailed_rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(detailed_rows)
+
+
+async def run_eval(
     golden_path: str | Path = "evals/golden.csv",
     results_path: str | Path = "evals/results.csv",
     db_path: str | Path = "askdocs.db",
     top_k: int = 5,
-    embed_fn: Callable[[list[str]], list[np.ndarray]] = embed_texts,
+    embed_fn: Callable[[list[str]], Awaitable[list[np.ndarray]]] = embed_texts_async,
     embed_model: str = EMBED_MODEL,
 ) -> dict[str, dict[str, float]]:
-    with Path(golden_path).open(encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
+    rows = await asyncio.to_thread(_read_golden_rows, golden_path)
 
     metrics = {
         "bm25": {"recall": 0.0, "mrr": 0.0},
@@ -62,14 +80,14 @@ def run_eval(
         print(f"[{i}/{len(rows)}] Evaluating: {question}")
 
         bm25_hits = search_bm25(question, db_path=db_path, top_k=top_k)
-        vec_hits = search_vector(
+        vec_hits = await search_vector_async(
             question,
             db_path=db_path,
             top_k=top_k,
             embed_fn=embed_fn,
             embed_model=embed_model,
         )
-        hybrid_hits = search_hybrid(
+        hybrid_hits = await search_hybrid_async(
             question,
             db_path=db_path,
             top_k=top_k,
@@ -88,7 +106,7 @@ def run_eval(
                 metrics[mode]["recall"] += rec
                 metrics[mode]["mrr"] += rr
 
-        gen = answer_question(
+        gen = await answer_question_async(
             question,
             db_path=db_path,
             top_k=top_k,
@@ -104,7 +122,9 @@ def run_eval(
             chunk_map = fetch_chunks(gen.citations, db_path=db_path)
             cited_text = "\n\n".join(chunk_map.values())
             faithful = (
-                judge_faithfulness(gen.answer, cited_text) if cited_text else False
+                await judge_faithfulness(gen.answer, cited_text)
+                if cited_text
+                else False
             )
         else:
             citations_ok = len(gen.citations) == 0 and "not found" in gen.answer.lower()
@@ -139,11 +159,7 @@ def run_eval(
         "faithfulness": faithful_count / max(total, 1),
     }
 
-    Path(results_path).parent.mkdir(parents=True, exist_ok=True)
-    with Path(results_path).open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=list(detailed_rows[0].keys()))
-        writer.writeheader()
-        writer.writerows(detailed_rows)
+    await asyncio.to_thread(_write_results, results_path, detailed_rows)
 
     print(
         f"\n=== Retrieval Comparison (k={top_k}, n={answerable_count} answerable) ==="

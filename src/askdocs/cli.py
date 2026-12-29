@@ -1,8 +1,9 @@
 import argparse
+import asyncio
 
 from askdocs.eval import run_eval
-from askdocs.generate import answer_question
-from askdocs.ingest import ingest_folder
+from askdocs.generate import answer_question_async
+from askdocs.ingest import ingest_folder_async
 
 
 def main() -> None:
@@ -34,16 +35,20 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.command == "ingest":
-        count = ingest_folder(folder=args.folder, db_path=args.db)
+        count = asyncio.run(ingest_folder_async(folder=args.folder, db_path=args.db))
         print(f"Ingested {count} chunks into {args.db}")
     elif args.command == "ask":
-        result = answer_question(args.question, db_path=args.db, top_k=args.top_k)
+        result = asyncio.run(
+            answer_question_async(args.question, db_path=args.db, top_k=args.top_k)
+        )
         print(f"\nAnswer:\n{result.answer}\n")
         print(
             f"Citations: {', '.join(result.citations) if result.citations else 'None'}"
         )
     elif args.command == "eval":
-        run_eval(golden_path=args.golden, results_path=args.out, db_path=args.db)
+        asyncio.run(
+            run_eval(golden_path=args.golden, results_path=args.out, db_path=args.db)
+        )
 
 
 if __name__ == "__main__":
