@@ -3,9 +3,10 @@ import sqlite3
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+import httpx
 import numpy as np
 
-from askdocs.embed import EMBED_MODEL, embed_texts_async
+from askdocs.embed import EMBED_MODEL, embed_texts_async, embed_texts_with_client
 
 
 def load_docs(folder: str | Path) -> list[tuple[str, str]]:
@@ -80,6 +81,8 @@ async def ingest_folder_async(
     embed_fn: Callable[[list[str]], Awaitable[list[np.ndarray]]] = embed_texts_async,
     embed_model: str = EMBED_MODEL,
     owner: str = "default",
+    client: httpx.AsyncClient | None = None,
+    embed_base_url: str | None = None,
 ) -> int:
     docs = load_docs(folder)
     prepared: list[tuple[str, list[str]]] = []
@@ -88,8 +91,17 @@ async def ingest_folder_async(
         if doc_chunks:
             prepared.append((doc, doc_chunks))
 
+    async def _embed(chunks: list[str]) -> list[np.ndarray]:
+        return await embed_texts_with_client(
+            embed_fn,
+            chunks,
+            client=client,
+            model=embed_model,
+            base_url=embed_base_url,
+        )
+
     # Embed all documents concurrently (capped by EMBED_SEMAPHORE inside embed_texts_async)
-    all_vectors = await asyncio.gather(*(embed_fn(chunks) for _, chunks in prepared))
+    all_vectors = await asyncio.gather(*(_embed(chunks) for _, chunks in prepared))
 
     total = 0
     with sqlite3.connect(db_path) as conn:

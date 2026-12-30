@@ -35,8 +35,15 @@ async def call_llm_async(
     system_prompt: str,
     max_retries: int = 3,
     client: httpx.AsyncClient | None = None,
+    base_url: str | None = None,
+    api_key: str | None = None,
+    model: str | None = None,
 ) -> str:
-    if not API_KEY:
+    effective_base_url = base_url if base_url is not None else BASE_URL
+    effective_api_key = api_key if api_key is not None else API_KEY
+    effective_model = model if model is not None else MODEL
+
+    if not effective_api_key:
         raise RuntimeError("API_KEY is not set")
 
     owns_client = client is None
@@ -48,10 +55,10 @@ async def call_llm_async(
             for attempt in range(max_retries):
                 try:
                     response = await client.post(
-                        url=f"{BASE_URL}/chat/completions",
-                        headers={"Authorization": f"Bearer {API_KEY}"},
+                        url=f"{effective_base_url.rstrip('/')}/chat/completions",
+                        headers={"Authorization": f"Bearer {effective_api_key}"},
                         json={
-                            "model": MODEL,
+                            "model": effective_model,
                             "messages": [
                                 {"role": "system", "content": system_prompt},
                                 {"role": "user", "content": user_prompt},
