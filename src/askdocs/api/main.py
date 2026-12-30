@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI
 
+from askdocs import __version__
 from askdocs.api.config import get_settings
 from askdocs.api.routers import agent, ask, health, ingest
 
@@ -21,7 +22,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 def create_app() -> FastAPI:
     get_settings.cache_clear()
-    app = FastAPI(title="askdocs API", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="askdocs API", version=__version__, lifespan=lifespan)
     app.include_router(health.router)
     app.include_router(ask.router)
     app.include_router(ingest.router)

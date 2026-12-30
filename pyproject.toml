@@ -1,7 +1,7 @@
 [project]
 name = "askdocs"
-version = "0.1.0"
-description = "Add your description here"
+version = "0.4.0"
+description = "Async RAG assistant with hybrid retrieval, cited answers, CLI, FastAPI API, and agent"
 readme = "README.md"
 authors = [
     { name = "devlprkhan", email = "devlpr.khan@gmail.com" }
