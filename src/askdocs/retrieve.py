@@ -3,9 +3,10 @@ import sqlite3
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+import httpx
 import numpy as np
 
-from askdocs.embed import EMBED_MODEL, embed_texts_async
+from askdocs.embed import EMBED_MODEL, embed_texts_async, embed_texts_with_client
 
 
 def escape_fts_query(query: str) -> str:
@@ -46,6 +47,8 @@ async def search_vector_async(
     embed_fn: Callable[[list[str]], Awaitable[list[np.ndarray]]] = embed_texts_async,
     embed_model: str = EMBED_MODEL,
     owner: str = "default",
+    client: httpx.AsyncClient | None = None,
+    embed_base_url: str | None = None,
 ) -> list[tuple[str, float]]:
     with sqlite3.connect(db_path) as conn:
         rows = conn.execute(
@@ -67,7 +70,14 @@ async def search_vector_async(
             f"Embedding model mismatch: DB has {stored_models}, query used '{embed_model}'. Re-ingest required."
         )
 
-    q_vec = (await embed_fn([query]))[0].astype(np.float32)
+    query_vectors = await embed_texts_with_client(
+        embed_fn,
+        [query],
+        client=client,
+        model=embed_model,
+        base_url=embed_base_url,
+    )
+    q_vec = query_vectors[0].astype(np.float32)
     q_norm = np.linalg.norm(q_vec)
     if q_norm == 0:
         return []
@@ -100,6 +110,8 @@ async def search_hybrid_async(
     bm25_weight: float = 0.5,
     vector_weight: float = 0.5,
     owner: str = "default",
+    client: httpx.AsyncClient | None = None,
+    embed_base_url: str | None = None,
 ) -> list[tuple[str, float]]:
     # Fetch slightly deeper candidate lists before fusing
     candidates = max(top_k * 2, 10)
@@ -111,6 +123,8 @@ async def search_hybrid_async(
         embed_fn=embed_fn,
         embed_model=embed_model,
         owner=owner,
+        client=client,
+        embed_base_url=embed_base_url,
     )
 
     rrf_scores: dict[str, float] = {}

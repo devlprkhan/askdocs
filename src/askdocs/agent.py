@@ -68,12 +68,22 @@ def safe_calculate(expression: str) -> str:
     return str(int(result) if result.is_integer() else round(result, 6))
 
 
-async def run_tool(tool_name: str, tool_input: str, db_path: str, owner: str) -> str:
+async def run_tool(
+    tool_name: str,
+    tool_input: str,
+    db_path: str,
+    owner: str,
+    client: httpx.AsyncClient | None = None,
+) -> str:
     if tool_name == "calculator":
         return safe_calculate(tool_input)
     if tool_name == "search_docs":
         hits = await search_hybrid_async(
-            tool_input, db_path=db_path, top_k=3, owner=owner
+            tool_input,
+            db_path=db_path,
+            top_k=3,
+            owner=owner,
+            client=client,
         )
         if not hits:
             return "No matching docs found."
@@ -82,11 +92,16 @@ async def run_tool(tool_name: str, tool_input: str, db_path: str, owner: str) ->
     if tool_name == "fetch_url":
         if not tool_input.startswith(("http://", "https://")):
             return "Error: URL must start with http:// or https://"
-        async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
-            resp = await client.get(tool_input)
-            resp.raise_for_status()
-            clean = re.sub(r"<[^>]+>", " ", resp.text)
-            return " ".join(clean.split())[:1500]
+        if client is not None:
+            resp = await client.get(tool_input, follow_redirects=True, timeout=15)
+        else:
+            async with httpx.AsyncClient(
+                timeout=15, follow_redirects=True
+            ) as owned_client:
+                resp = await owned_client.get(tool_input)
+        resp.raise_for_status()
+        clean = re.sub(r"<[^>]+>", " ", resp.text)
+        return " ".join(clean.split())[:1500]
     return f"Unknown tool: {tool_name}"
 
 
@@ -105,7 +120,12 @@ class DocAgent:
         self.history: list[dict[str, str]] = []
 
     @observe(name="doc_agent_turn")
-    async def chat(self, user_message: str) -> str:
+    async def chat(
+        self,
+        user_message: str,
+        client: httpx.AsyncClient | None = None,
+        llm_options: dict[str, str] | None = None,
+    ) -> str:
         self.history.append({"role": "user", "content": user_message})
         scratchpad: list[str] = []
 
@@ -119,6 +139,8 @@ class DocAgent:
             raw = await call_llm_async(
                 user_prompt="\n\n".join(prompt_parts),
                 system_prompt=AGENT_SYSTEM_PROMPT,
+                client=client,
+                **(llm_options or {}),
             )
             step = AgentStep.model_validate_json(clean_json(raw))
 
@@ -129,7 +151,11 @@ class DocAgent:
             if step.action == "tool" and step.tool and step.input is not None:
                 try:
                     obs = await run_tool(
-                        step.tool, step.input, db_path=self.db_path, owner=self.owner
+                        step.tool,
+                        step.input,
+                        db_path=self.db_path,
+                        owner=self.owner,
+                        client=client,
                     )
                 except (httpx.HTTPError, ValueError, RuntimeError, SyntaxError) as e:
                     obs = f"Tool error: {e}"

@@ -97,7 +97,7 @@ uv run askdocs eval --golden evals/golden.csv --out evals/results.csv
 Start the API:
 
 ```bash
-uv run uvicorn askdocs.api:app --reload
+uv run uvicorn askdocs.api.main:app --reload
 ```
 
 Protected endpoints require an `X-API-Key` header matching an entry in `API_KEYS`. `GET /health` is public.
@@ -106,8 +106,43 @@ Protected endpoints require an `X-API-Key` header matching an entry in `API_KEYS
 | :----- | :--- | :---------- |
 | `GET` | `/health` | Health check |
 | `POST` | `/ingest` | Ingest a folder for the authenticated owner |
-| `POST` | `/ask` | Answer a question with citations |
+| `POST` | `/ask` | Answer a question with citations and sources |
 | `POST` | `/agent` | Multi-turn agent chat scoped by owner and `session_id` |
+
+`POST /ask` request body:
+
+| Field | Type | Default | Notes |
+| :---- | :--- | :------ | :---- |
+| `question` | string | required | Must be non-empty |
+| `k` | integer | `5` | Between `1` and `20` |
+| `mode` | string | `hybrid` | One of `bm25`, `vector`, `hybrid` |
+
+Example request:
+
+```json
+{
+  "question": "What is the default timeout?",
+  "k": 5,
+  "mode": "hybrid"
+}
+```
+
+The response returns `question`, `answer`, `citations`, and `sources`:
+
+```json
+{
+  "question": "What is the default timeout?",
+  "answer": "The default timeout is 5.0 seconds [1].",
+  "citations": ["alice:timeouts.md#0"],
+  "sources": [
+    {
+      "doc": "timeouts.md",
+      "chunk_id": "alice:timeouts.md#0",
+      "score": 0.03278688524590164
+    }
+  ]
+}
+```
 
 Example:
 
@@ -122,7 +157,7 @@ curl -X POST http://localhost:8000/ingest \
 curl -X POST http://localhost:8000/ask \
   -H "X-API-Key: dev-key-alice" \
   -H "Content-Type: application/json" \
-  -d '{"question": "What is the default timeout?", "top_k": 5}'
+  -d '{"question": "What is the default timeout?", "k": 5, "mode": "hybrid"}'
 
 # Chat with the agent
 curl -X POST http://localhost:8000/agent \
@@ -156,19 +191,29 @@ On Linux, add `--add-host=host.docker.internal:host-gateway` so the container ca
 
 ```text
 src/askdocs/
-  api.py       FastAPI routes (/health, /ingest, /ask, /agent)
-  auth.py      API-key auth and owner resolution
-  agent.py     DocAgent loop and tools (search_docs, fetch_url, calculator)
-  ingest.py    Document loading, chunking, embedding, SQLite writes
-  retrieve.py  BM25, vector cosine, and weighted RRF hybrid search
-  generate.py  Prompting, citation validation
-  llm.py       Async LLM client with retries and backoff
-  embed.py     Async embeddings client and fake offline embedder
-  eval.py      Retrieval and generation evaluation
-  cli.py       CLI entry point
-migrations/    Alembic schema migrations
-tests/         Pytest suite
-evals/         Golden questions and evaluation results
+  api/
+    __init__.py
+    config.py     pydantic-settings configuration
+    schemas.py    Pydantic request/response models and SearchMode enum
+    deps.py       Shared FastAPI dependencies (settings, HTTP client, owner auth)
+    main.py       FastAPI app and lifespan-managed shared httpx.AsyncClient
+    routers/
+      health.py   GET /health
+      ask.py      POST /ask
+      ingest.py   POST /ingest
+      agent.py    POST /agent
+  auth.py         API-key auth and owner resolution
+  agent.py        DocAgent loop and tools (search_docs, fetch_url, calculator)
+  ingest.py       Document loading, chunking, embedding, SQLite writes
+  retrieve.py     BM25, vector cosine, and weighted RRF hybrid search
+  generate.py     Prompting, citation validation
+  llm.py          Async LLM client with retries and backoff
+  embed.py        Async embeddings client and fake offline embedder
+  eval.py         Retrieval and generation evaluation
+  cli.py          CLI entry point
+migrations/       Alembic schema migrations
+tests/            Pytest suite
+evals/            Golden questions and evaluation results
 ```
 
 ## Evaluation Results (`k=5`, 20 Golden Questions)
